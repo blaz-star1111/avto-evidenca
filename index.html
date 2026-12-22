@@ -20,7 +20,7 @@ textarea{min-height:85px}label{font-size:12px;font-weight:700;color:#475569}
 .payment-unpaid{background:#fee2e2!important;color:#991b1b;border:2px solid #dc2626;font-weight:bold}
 .job-unpaid{border:2px solid #dc2626;background:#fff7f7}
 .unpaid-badge{display:inline-block;background:#dc2626;color:white;padding:5px 10px;border-radius:7px;font-size:12px;font-weight:bold;margin-top:6px}
-@media(max-width:700px){.grid{grid-template-columns:1fr}.full{grid-column:auto}.top{align-items:flex-start;flex-wrap:wrap}}
+.stats{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:12px;margin-bottom:16px}.stat{background:white;border:1px solid var(--l);border-radius:14px;padding:16px}.stat strong{display:block;font-size:24px;margin-top:7px;overflow-wrap:anywhere}.stat small{color:#64748b}.stat.paid{border-left:5px solid #16a34a}.stat.unpaid{border-left:5px solid #dc2626}.stat.total{border-left:5px solid #2563eb}.periods{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px;margin-bottom:16px}.periods .stat strong{font-size:21px}@media(max-width:700px){.stats,.periods{grid-template-columns:1fr}}@media(max-width:700px){.grid{grid-template-columns:1fr}.full{grid-column:auto}.top{align-items:flex-start;flex-wrap:wrap}}
 </style>
 </head>
 <body>
@@ -29,6 +29,16 @@ textarea{min-height:85px}label{font-size:12px;font-weight:700;color:#475569}
 <section id="setup" class="card hide"><h2>Potrebna je nastavitev</h2><p>V datoteko <b>config.js</b> vpiši URL in anon ključ projekta Supabase.</p></section>
 <section id="auth" class="card"><h2>Prijava</h2><div class="grid"><div><label>E-pošta</label><input id="authEmail" type="email"></div><div><label>Geslo</label><input id="authPassword" type="password"></div></div><div class="actions"><button class="btn primary" id="login">Prijava</button><button class="btn" id="signup">Ustvari račun</button></div><div id="authMsg"></div></section>
 <section id="app" class="hide">
+<div class="stats" aria-label="Pregled plačil">
+<div class="stat paid"><small>🟢 Skupaj zasluženo (plačano)</small><strong id="sumPaid">0,00 €</strong></div>
+<div class="stat unpaid"><small>🔴 Neplačano</small><strong id="sumUnpaid">0,00 €</strong></div>
+<div class="stat total"><small>🔵 Vrednost vseh storitev</small><strong id="sumAll">0,00 €</strong></div>
+</div>
+<div class="periods" aria-label="Zaslužek po obdobjih">
+<div class="stat"><small>Ta mesec (plačano)</small><strong id="sumMonth">0,00 €</strong></div>
+<div class="stat"><small>Letos (plačano)</small><strong id="sumYear">0,00 €</strong></div>
+<div class="stat"><small>Od začetka (plačano)</small><strong id="sumLifetime">0,00 €</strong></div>
+</div>
 <div class="card top"><div><b id="who"></b><div class="meta">Podatki so shranjeni v spletni bazi.</div></div><button class="btn" id="logout">Odjava</button></div>
 <section class="card"><h2 id="formTitle">Nov zapis</h2><form id="form"><input id="id" type="hidden"><div class="grid">
 <div><label>Datum</label><input id="job_date" type="date" required></div><div><label>Status</label><select id="status"><option>Zaključeno</option><option>V teku</option><option>Naročeno</option><option>Čaka na material</option></select></div>
@@ -51,7 +61,23 @@ async function session(){const {data}=await sb.auth.getSession();user=data.sessi
 $('#login').onclick=async()=>{const {error}=await sb.auth.signInWithPassword({email:$('#authEmail').value,password:$('#authPassword').value});msg($('#authMsg'),error?error.message:'Prijava uspešna',!!error);session()};
 $('#signup').onclick=async()=>{const {error}=await sb.auth.signUp({email:$('#authEmail').value,password:$('#authPassword').value});msg($('#authMsg'),error?error.message:'Račun ustvarjen. Če je zahtevano, potrdi e-pošto.',!!error)};
 $('#logout').onclick=async()=>{await sb.auth.signOut();session()};
-async function load(){const {data,error}=await sb.from('jobs').select('*,job_photos(*)').order('job_date',{ascending:false});if(error)return msg($('#formMsg'),error.message,true);jobs=data||[];render()}
+async function load(){const {data,error}=await sb.from('jobs').select('*,job_photos(*)').order('job_date',{ascending:false});if(error)return msg($('#formMsg'),error.message,true);jobs=data||[];updateStats();render()}
+function updateStats(){
+  const paidMethods=new Set(['Gotovina','Nakazilo','Kartica']);
+  const today=new Date();
+  const year=String(today.getFullYear());
+  const month=year+'-'+String(today.getMonth()+1).padStart(2,'0');
+  const amount=j=>{const n=Number(j.amount);return Number.isFinite(n)?n:0};
+  const paid=jobs.filter(j=>paidMethods.has(j.payment));
+  const sum=items=>items.reduce((total,j)=>total+amount(j),0);
+  const eur=n=>n.toLocaleString('sl-SI',{style:'currency',currency:'EUR'});
+  $('#sumPaid').textContent=eur(sum(paid));
+  $('#sumUnpaid').textContent=eur(sum(jobs.filter(j=>j.payment==='Neplačano')));
+  $('#sumAll').textContent=eur(sum(jobs));
+  $('#sumMonth').textContent=eur(sum(paid.filter(j=>String(j.job_date||'').startsWith(month))));
+  $('#sumYear').textContent=eur(sum(paid.filter(j=>String(j.job_date||'').startsWith(year))));
+  $('#sumLifetime').textContent=eur(sum(paid));
+}
 function render(){let q=$('#search').value.toLowerCase();let a=jobs.filter(j=>Object.values(j).join(' ').toLowerCase().includes(q));$('#jobs').innerHTML=a.length?a.map(j=>`<article class="job ${j.payment==='Neplačano'?'job-unpaid':''}"><div class="top"><div><b>${esc(j.customer)} · ${esc(j.vehicle)}</b><div class="meta">${esc(j.job_date)} · ${esc(j.service)} · ${Number(j.amount||0).toLocaleString('sl-SI',{style:'currency',currency:'EUR'})}</div>${j.payment==='Neplačano'?'<span class="unpaid-badge">🔴 NEPLAČANO</span>':''}</div><div><button class="btn" onclick="editJob('${j.id}')">Uredi</button> <button class="btn danger" onclick="delJob('${j.id}')">Izbriši</button></div></div><p>${esc(j.work_done)}</p><div class="meta">${esc(j.phone||'')} ${esc(j.plate||'')} ${esc(j.vin||'')}</div><div class="photos" id="p${j.id}"></div></article>`).join(''):'Ni zapisov.';a.forEach(photoUrls)}
 async function photoUrls(j){let el=$('#p'+j.id);for(const p of j.job_photos||[]){const {data}=await sb.storage.from('job-photos').createSignedUrl(p.storage_path,3600);if(data?.signedUrl&&el?.isConnected){const img=document.createElement('img');img.src=data.signedUrl;img.alt='Fotografija';img.onclick=()=>window.open(img.src,'_blank','noopener');el.appendChild(img)}}}
 function esc(v=''){return String(v??'').replace(/[&<>"']/g,c=>({'&':'&amp;','<':'&lt;','>':'&gt;','"':'&quot;',"'":'&#39;'}[c]))}
